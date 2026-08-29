@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 
 import {
@@ -16,23 +17,34 @@ import RecordPage from "./pages/RecordPage";
 
 export default function App() {
   const queryClient = useQueryClient();
+  const [email, setEmail] = useState(currentUserEmail());
+  const [env, setEnv] = useState(currentEnv());
+
   const personas = useQuery({ queryKey: ["personas"], queryFn: api.personas });
   const apps = useQuery({
-    queryKey: ["apps", currentEnv()],
+    queryKey: ["apps", env, email],
     queryFn: api.apps,
-    enabled: Boolean(currentUserEmail()),
+    enabled: Boolean(email),
   });
 
-  const email = currentUserEmail() || personas.data?.[0]?.email || "";
-  if (!currentUserEmail() && email) setCurrentUserEmail(email);
+  // Without a real IdP, default to the first persona so the app is usable cold.
+  useEffect(() => {
+    if (!email && personas.data?.length) {
+      setCurrentUserEmail(personas.data[0].email);
+      setEmail(personas.data[0].email);
+    }
+  }, [email, personas.data]);
+
   const me = personas.data?.find((p) => p.email === email);
 
   const switchTo = (nextEmail: string) => {
     setCurrentUserEmail(nextEmail);
+    setEmail(nextEmail);
     queryClient.clear();
   };
-  const switchEnv = (env: string) => {
-    setCurrentEnv(env);
+  const switchEnv = (nextEnv: string) => {
+    setCurrentEnv(nextEnv);
+    setEnv(nextEnv);
     queryClient.clear();
   };
 
@@ -69,7 +81,7 @@ export default function App() {
             {me ? `${me.name} · ${me.roles.join(", ") || "no roles"}` : "select a user"}
           </div>
           <div className="controls">
-            <select value={currentEnv()} onChange={(e) => switchEnv(e.target.value)}>
+            <select value={env} onChange={(e) => switchEnv(e.target.value)}>
               <option value="prod">prod</option>
               <option value="dev">dev</option>
             </select>
