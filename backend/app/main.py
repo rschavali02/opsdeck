@@ -79,6 +79,18 @@ def redact(spec: AppSpecModel, data: dict[str, Any], perms: set[str]) -> dict[st
     }
 
 
+def sort_key(value: Any) -> tuple[int, float, str]:
+    """Numbers sort numerically; anything else falls back to its text form."""
+    if value is None or value == "":
+        return (0, 0.0, "")
+    if isinstance(value, bool):
+        return (2, 0.0, str(value))
+    try:
+        return (1, float(value), "")
+    except (TypeError, ValueError):
+        return (2, 0.0, str(value))
+
+
 def action_available(spec_action: Any, record: dict[str, Any], user: User) -> tuple[bool, str]:
     for key, value in spec_action.when.items():
         if record.get(key) != value:
@@ -198,7 +210,7 @@ def list_records(
         rows = [r for r in rows if needle in " ".join(str(v) for v in r.values()).lower()]
     if spec.default_sort:
         key = spec.default_sort.lstrip("-")
-        rows.sort(key=lambda r: str(r.get(key, "")), reverse=spec.default_sort.startswith("-"))
+        rows.sort(key=lambda r: sort_key(r.get(key)), reverse=spec.default_sort.startswith("-"))
     return {"items": [redact(spec, r, perms) for r in rows], "count": len(rows)}
 
 

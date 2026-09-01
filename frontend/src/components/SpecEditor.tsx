@@ -125,9 +125,11 @@ export default function SpecEditor({
 
   const renameField = (index: number, key: string) => {
     const field = spec.fields[index];
-    const next = slugify(key);
+    // Keep a separator the author just typed, so snake_case can be typed straight through.
+    const trailing = /[^a-z0-9]$/i.test(key) ? "_" : "";
+    const next = (slugify(key) + trailing).slice(0, 40);
     const taken = spec.fields.some((f, i) => i !== index && f.name === next);
-    if (!next || taken || field.name === next) return;
+    if (!key.trim() || taken || field.name === next) return;
     const renamed = renameEverywhere(spec, field.name, next);
     onChange({
       ...renamed,
