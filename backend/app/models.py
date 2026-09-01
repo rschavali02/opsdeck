@@ -88,6 +88,25 @@ class AuditEvent(Base):
     hash: Mapped[str] = mapped_column(String, default="")
 
 
+class Connection(Base):
+    """A named, reusable data source registered once and referenced by many apps.
+
+    The credential is stored as the *name* of an environment variable, never the
+    secret itself, so a connection is safe to list, audit, and diff.
+    """
+
+    __tablename__ = "connections"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+    kind: Mapped[str] = mapped_column(String, default="rest")
+    base_url: Mapped[str] = mapped_column(String, default="")
+    auth_env: Mapped[str] = mapped_column(String, default="")
+    note: Mapped[str] = mapped_column(String, default="")
+    created_by: Mapped[str] = mapped_column(String, default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class Record(Base):
     """Row storage for apps backed by the internal datasource.
 

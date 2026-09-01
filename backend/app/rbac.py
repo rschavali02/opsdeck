@@ -14,6 +14,14 @@ from .models import Grant, User
 
 PLATFORM_ADMIN = "platform_admin"
 
+# Capabilities that are not about one app: authoring new apps and registering
+# data connections. They are ordinary grants against the pseudo-app 'platform',
+# so "who can create apps?" is answered by the same access-review table as
+# "who can approve refunds?".
+PLATFORM_SCOPE = "platform"
+CREATE_APP = "create_app"
+MANAGE_CONNECTIONS = "manage_connections"
+
 
 def permissions_for(session: Session, user: User, app_id: str) -> set[str]:
     if PLATFORM_ADMIN in user.role_list:
@@ -32,6 +40,10 @@ def has(perms: set[str], permission: str) -> bool:
         return True
     # 'edit' implies the ability to view.
     return permission == "view" and "edit" in perms
+
+
+def can(session: Session, user: User, capability: str) -> bool:
+    return has(permissions_for(session, user, PLATFORM_SCOPE), capability)
 
 
 def visible_apps(session: Session, user: User) -> set[str] | None:

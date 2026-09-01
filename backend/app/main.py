@@ -1,19 +1,22 @@
 from __future__ import annotations
 
+import csv
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
+import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import audit, rbac
-from .connectors import connector_for
+from . import audit, builder, rbac
+from .connectors import bearer_headers, connector_for, fetch_rows, http_client, join_url
 from .db import get_session, init_db
-from .models import AppSpec, AuditEvent, Grant, User
+from .models import AppSpec, AuditEvent, Connection, Grant, Record, User
 from .spec import AppSpecModel, validate_spec
 
 ENVS = ("dev", "prod")
@@ -91,8 +94,19 @@ def action_available(spec_action: Any, record: dict[str, Any], user: User) -> tu
 
 
 @app.get("/api/me")
-def me(user: User = Depends(current_user)) -> dict[str, Any]:
-    return {"id": user.id, "email": user.email, "name": user.name, "roles": user.role_list}
+def me(
+    session: Session = Depends(get_session), user: User = Depends(current_user)
+) -> dict[str, Any]:
+    return {
+        "id": user.id,
+        "email": user.email,
+        "name": user.name,
+        "roles": user.role_list,
+        "capabilities": {
+            "create_app": rbac.can(session, user, rbac.CREATE_APP),
+            "manage_connections": rbac.can(session, user, rbac.MANAGE_CONNECTIONS),
+        },
+    }
 
 
 @app.get("/api/users")
@@ -342,6 +356,49 @@ def patch_record(
     return {"record": redact(spec, after, perms)}
 
 
+class CreateRecordRequest(BaseModel):
+    values: dict[str, Any]
+    reason: str = ""
+
+
+@app.post("/api/apps/{app_id}/records")
+def create_record(
+    app_id: str,
+    body: CreateRecordRequest,
+    env: str = Depends(require_env),
+    session: Session = Depends(get_session),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Adding a row is a normal, audited platform operation — an app authored in
+    the builder is usable the moment it exists, without a data-loading script."""
+    spec, _ = load_spec(session, app_id, env)
+    perms = rbac.permissions_for(session, user, app_id)
+    if not rbac.has(perms, "edit"):
+        raise HTTPException(status_code=403, detail="no edit permission on this app")
+    known = {f.name for f in spec.fields}
+    values = {k: v for k, v in body.values.items() if k in known}
+    missing = [
+        f.name for f in spec.fields if f.required and not str(values.get(f.name, "")).strip()
+    ]
+    if missing:
+        raise HTTPException(status_code=400, detail=f"missing required fields: {missing}")
+    values["last_actor_email"] = user.email
+    created = connector_for(session, spec, env).create(values)
+    audit.record(
+        session,
+        env=env,
+        actor_id=user.id,
+        actor_email=user.email,
+        app_id=app_id,
+        record_id=str(created.get("id", "")),
+        action="record.create",
+        reason=body.reason,
+        after=redact(spec, created, set()),
+    )
+    session.commit()
+    return {"record": redact(spec, created, perms)}
+
+
 # --------------------------------------------------------------------------
 # Audit
 # --------------------------------------------------------------------------
@@ -453,11 +510,7 @@ def update_spec(
     """Edits always land in dev. Getting to prod requires an explicit promote,
     which is the environment separation Power Apps solutions give you."""
     require_app_admin(session, user, app_id)
-    try:
-        parsed = validate_spec({**body.spec, "app_id": app_id})
-    except ValidationError as exc:
-        problems = [f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()]
-        raise HTTPException(status_code=422, detail="; ".join(problems)) from exc
+    parsed = parse_spec_or_422({**body.spec, "app_id": app_id})
     _, previous = load_spec(session, app_id, "dev")
     version = next_version(session, app_id, "dev")
     session.add(
@@ -637,6 +690,439 @@ def remove_grant(
         app_id=grant.app_id,
         action="grant.remove",
         before=payload,
+    )
+    session.commit()
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------
+# Authoring: templates, schema inference, app creation, data import
+# --------------------------------------------------------------------------
+
+
+def require_capability(session: Session, user: User, capability: str, app_id: str = "") -> None:
+    if rbac.can(session, user, capability):
+        return
+    audit.record(
+        session,
+        env="prod",
+        actor_id=user.id,
+        actor_email=user.email,
+        app_id=app_id or rbac.PLATFORM_SCOPE,
+        action=f"platform.{capability}",
+        outcome="denied",
+        reason=f"role lacks '{capability}'",
+    )
+    session.commit()
+    raise HTTPException(status_code=403, detail=f"'{capability}' permission required")
+
+
+@app.get("/api/admin/templates")
+def list_templates(user: User = Depends(current_user)) -> dict[str, Any]:
+    """Starter shapes for a new app. A template is a spec fragment, so choosing
+    one is a head start, not a fork in the road."""
+    return {"items": builder.TEMPLATES}
+
+
+class InferRequest(BaseModel):
+    """Either pasted sample data, or a live read of a registered connection."""
+
+    sample_text: str = ""
+    connection_id: str = ""
+    resource: str = ""
+    url: str = ""
+    auth_env: str = ""
+
+
+@app.post("/api/admin/schema/infer")
+def infer_schema(
+    body: InferRequest,
+    session: Session = Depends(get_session),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Turns real data into a proposed app shape: typed fields, sensible list
+    columns, filters on the enum-looking ones, and PII flagged by default."""
+    require_capability(session, user, rbac.CREATE_APP)
+    rows = read_sample(session, body)
+    if not rows:
+        raise HTTPException(status_code=400, detail="no rows found in the sample")
+    return builder.infer_schema(rows)
+
+
+def read_sample(session: Session, body: InferRequest) -> list[dict[str, Any]]:
+    if body.sample_text.strip():
+        try:
+            return builder.parse_sample(body.sample_text)
+        except (ValueError, csv.Error) as exc:
+            raise HTTPException(status_code=400, detail=f"could not parse sample: {exc}") from exc
+    url, auth_env = body.url, body.auth_env
+    if body.connection_id:
+        connection = session.get(Connection, body.connection_id)
+        if connection is None:
+            raise HTTPException(status_code=404, detail="unknown connection")
+        url = join_url(connection.base_url, body.resource)
+        auth_env = auth_env or connection.auth_env
+    if not url:
+        raise HTTPException(status_code=400, detail="provide sample data, a connection, or a url")
+    try:
+        return fetch_rows(url, auth_env)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"could not read {url}: {exc}") from exc
+
+
+class DraftRequest(InferRequest):
+    """Everything the wizard knows after the first two steps."""
+
+    name: str
+    app_id: str = ""
+    description: str = ""
+    owner_role: str = ""
+    template_id: str = "blank"
+    kind: str = "internal"
+
+
+@app.post("/api/admin/apps/draft")
+def draft_app(
+    body: DraftRequest,
+    session: Session = Depends(get_session),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Assembles a complete, editable spec from a template plus whatever data
+    the author pointed at. The wizard stays a thin caller: the same helpers
+    back any other entry point, including asking Devin for an app."""
+    require_capability(session, user, rbac.CREATE_APP)
+    rows: list[dict[str, Any]] = []
+    if body.sample_text.strip() or body.connection_id or body.url:
+        rows = read_sample(session, body)
+    datasource: dict[str, Any] = {"kind": body.kind}
+    if body.kind == "rest":
+        datasource |= {
+            "connection_id": body.connection_id,
+            "resource": body.resource,
+            "url": body.url,
+            "auth_env": body.auth_env,
+        }
+    spec = builder.draft_spec(
+        app_id=builder.slugify(body.app_id or body.name),
+        name=body.name,
+        description=body.description,
+        owner_role=body.owner_role,
+        template_id=body.template_id,
+        rows=rows,
+        datasource=datasource,
+    )
+    return {"spec": spec, "sample": rows[:5], "rows": rows}
+
+
+class CreateAppRequest(BaseModel):
+    spec: dict[str, Any]
+    # Extra (role, permission) pairs beyond the owner role's defaults.
+    grants: list[dict[str, str]] = []
+    rows: list[dict[str, Any]] = []
+    publish_to_prod: bool = False
+    note: str = "created in the app builder"
+
+
+@app.post("/api/admin/apps")
+def create_app(
+    body: CreateAppRequest,
+    session: Session = Depends(get_session),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Creates an app from a spec. This is the whole of "deploying" app #14:
+    one audited row, no build, no service, no new on-call surface."""
+    require_capability(session, user, rbac.CREATE_APP)
+    parsed = parse_spec_or_422(body.spec)
+    taken = session.scalars(select(AppSpec).where(AppSpec.app_id == parsed.app_id).limit(1)).first()
+    if taken is not None:
+        raise HTTPException(status_code=409, detail=f"app '{parsed.app_id}' already exists")
+    if parsed.datasource.kind == "rest" and parsed.datasource.connection_id:
+        if session.get(Connection, parsed.datasource.connection_id) is None:
+            raise HTTPException(status_code=400, detail="unknown connection on the datasource")
+
+    envs = ["dev", "prod"] if body.publish_to_prod else ["dev"]
+    for env in envs:
+        session.add(
+            AppSpec(
+                app_id=parsed.app_id,
+                env=env,
+                version=1,
+                spec=parsed.model_dump(),
+                edited_by=user.email,
+                note=body.note,
+            )
+        )
+
+    for role, permission in owner_grants(parsed, body.grants):
+        exists = session.scalars(
+            select(Grant).where(
+                Grant.role == role, Grant.app_id == parsed.app_id, Grant.permission == permission
+            )
+        ).first()
+        if exists is None:
+            session.add(Grant(role=role, app_id=parsed.app_id, permission=permission))
+
+    imported = 0
+    if body.rows and parsed.datasource.kind == "internal":
+        for env in envs:
+            imported += load_rows(session, parsed, env, body.rows)
+
+    audit.record(
+        session,
+        env="dev",
+        actor_id=user.id,
+        actor_email=user.email,
+        app_id=parsed.app_id,
+        action="app.create",
+        reason=body.note,
+        after={
+            "name": parsed.name,
+            "envs": envs,
+            "datasource": parsed.datasource.kind,
+            "connection_id": parsed.datasource.connection_id,
+            "fields": len(parsed.fields),
+            "actions": [a.id for a in parsed.actions],
+            "owner_role": parsed.owner_role,
+            "rows_imported": imported,
+        },
+    )
+    session.commit()
+    return {"app_id": parsed.app_id, "envs": envs, "version": 1, "rows_imported": imported}
+
+
+def parse_spec_or_422(raw: dict[str, Any]) -> AppSpecModel:
+    try:
+        return validate_spec(raw)
+    except ValidationError as exc:
+        problems = [f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()]
+        raise HTTPException(status_code=422, detail="; ".join(problems)) from exc
+
+
+def owner_grants(spec: AppSpecModel, extra: list[dict[str, str]]) -> list[tuple[str, str]]:
+    """A new app is not born open: the owner role gets the app, everyone else
+    gets nothing until someone grants it."""
+    pairs: list[tuple[str, str]] = []
+    if spec.owner_role:
+        pairs += [(spec.owner_role, p) for p in ("view", "edit", "admin")]
+        pairs += [(spec.owner_role, a.required_permission()) for a in spec.actions]
+    pairs += [
+        (g["role"], g["permission"]) for g in extra if g.get("role") and g.get("permission")
+    ]
+    return pairs
+
+
+def load_rows(
+    session: Session, spec: AppSpecModel, env: str, rows: list[dict[str, Any]]
+) -> int:
+    known = {f.name for f in spec.fields}
+    id_field = spec.datasource.id_field or "id"
+    count = 0
+    for index, row in enumerate(rows, start=1):
+        record_id = str(row.get("id") or row.get(id_field) or f"{spec.app_id}-{index}")
+        data = {k: v for k, v in row.items() if k in known and k != "id"}
+        data.setdefault("last_actor_email", "")
+        existing = session.scalars(
+            select(Record).where(
+                Record.app_id == spec.app_id, Record.env == env, Record.record_id == record_id
+            )
+        ).first()
+        if existing is not None:
+            existing.data = {**existing.data, **data}
+        else:
+            session.add(Record(app_id=spec.app_id, env=env, record_id=record_id, data=data))
+        count += 1
+    return count
+
+
+class ImportRequest(BaseModel):
+    rows: list[dict[str, Any]]
+    sample_text: str = ""
+    note: str = ""
+
+
+@app.post("/api/admin/apps/{app_id}/import")
+def import_rows(
+    app_id: str,
+    body: ImportRequest,
+    env: str = Depends(require_env),
+    session: Session = Depends(get_session),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Bulk-loads rows into an internally stored app — the 'bring your
+    spreadsheet' path, audited as one event with a row count."""
+    require_app_admin(session, user, app_id)
+    spec, _ = load_spec(session, app_id, env)
+    if spec.datasource.kind != "internal":
+        raise HTTPException(status_code=400, detail="this app reads from an upstream service")
+    rows = body.rows
+    if not rows and body.sample_text.strip():
+        try:
+            rows = builder.parse_sample(body.sample_text)
+        except (ValueError, csv.Error) as exc:
+            raise HTTPException(status_code=400, detail=f"could not parse rows: {exc}") from exc
+    if not rows:
+        raise HTTPException(status_code=400, detail="no rows to import")
+    count = load_rows(session, spec, env, rows)
+    audit.record(
+        session,
+        env=env,
+        actor_id=user.id,
+        actor_email=user.email,
+        app_id=app_id,
+        action="record.import",
+        reason=body.note,
+        after={"rows": count},
+    )
+    session.commit()
+    return {"imported": count, "env": env}
+
+
+# --------------------------------------------------------------------------
+# Data connections
+# --------------------------------------------------------------------------
+
+
+def connection_view(connection: Connection) -> dict[str, Any]:
+    return {
+        "id": connection.id,
+        "name": connection.name,
+        "kind": connection.kind,
+        "base_url": connection.base_url,
+        "auth_env": connection.auth_env,
+        # Whether the referenced env var is present here — never its value.
+        "credential_present": bool(connection.auth_env and os.environ.get(connection.auth_env)),
+        "note": connection.note,
+        "created_by": connection.created_by,
+        "created_at": connection.created_at.isoformat(),
+    }
+
+
+@app.get("/api/connections")
+def list_connections(
+    session: Session = Depends(get_session), user: User = Depends(current_user)
+) -> dict[str, Any]:
+    rows = session.scalars(select(Connection).order_by(Connection.name)).all()
+    used: dict[str, list[str]] = {}
+    for spec_row in session.scalars(select(AppSpec).where(AppSpec.env == "dev")).all():
+        connection_id = (spec_row.spec.get("datasource") or {}).get("connection_id")
+        if connection_id:
+            apps = used.setdefault(connection_id, [])
+            if spec_row.app_id not in apps:
+                apps.append(spec_row.app_id)
+    return {
+        "items": [{**connection_view(c), "used_by": used.get(c.id, [])} for c in rows],
+    }
+
+
+class ConnectionRequest(BaseModel):
+    name: str
+    id: str = ""
+    kind: str = "rest"
+    base_url: str = ""
+    auth_env: str = ""
+    note: str = ""
+
+
+@app.post("/api/connections")
+def create_connection(
+    body: ConnectionRequest,
+    session: Session = Depends(get_session),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    require_capability(session, user, rbac.MANAGE_CONNECTIONS)
+    if body.kind != "rest":
+        raise HTTPException(status_code=400, detail="only 'rest' connections exist today")
+    if not body.base_url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="base_url must be an http(s) URL")
+    connection_id = builder.slugify(body.id or body.name, fallback="conn")
+    if session.get(Connection, connection_id) is not None:
+        raise HTTPException(status_code=409, detail=f"connection '{connection_id}' already exists")
+    session.add(
+        Connection(
+            id=connection_id,
+            name=body.name,
+            kind=body.kind,
+            base_url=body.base_url.rstrip("/"),
+            auth_env=body.auth_env,
+            note=body.note,
+            created_by=user.email,
+        )
+    )
+    audit.record(
+        session,
+        env="prod",
+        actor_id=user.id,
+        actor_email=user.email,
+        app_id=rbac.PLATFORM_SCOPE,
+        action="connection.create",
+        after={
+            "id": connection_id,
+            "base_url": body.base_url,
+            "auth_env": body.auth_env,
+        },
+    )
+    session.commit()
+    return {"id": connection_id}
+
+
+class ConnectionTest(BaseModel):
+    resource: str = ""
+
+
+@app.post("/api/connections/{connection_id}/test")
+def test_connection(
+    connection_id: str,
+    body: ConnectionTest,
+    session: Session = Depends(get_session),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Reads the endpoint the app will read, with the credential the app will
+    use, and reports what came back — so 'it works' is observed, not assumed."""
+    require_capability(session, user, rbac.MANAGE_CONNECTIONS)
+    connection = session.get(Connection, connection_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="unknown connection")
+    url = join_url(connection.base_url, body.resource)
+    try:
+        response = http_client().get(url, headers=bearer_headers(connection.auth_env))
+    except httpx.HTTPError as exc:
+        return {"ok": False, "url": url, "error": str(exc)}
+    rows = fetch_rows(url, connection.auth_env) if response.status_code < 400 else []
+    return {
+        "ok": response.status_code < 400,
+        "url": url,
+        "status": response.status_code,
+        "rows": len(rows),
+        "sample": rows[:3],
+    }
+
+
+@app.delete("/api/connections/{connection_id}")
+def delete_connection(
+    connection_id: str,
+    session: Session = Depends(get_session),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    require_capability(session, user, rbac.MANAGE_CONNECTIONS)
+    connection = session.get(Connection, connection_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="unknown connection")
+    in_use = [
+        row.app_id
+        for row in session.scalars(select(AppSpec)).all()
+        if (row.spec.get("datasource") or {}).get("connection_id") == connection_id
+    ]
+    if in_use:
+        raise HTTPException(status_code=409, detail=f"still used by {sorted(set(in_use))}")
+    session.delete(connection)
+    audit.record(
+        session,
+        env="prod",
+        actor_id=user.id,
+        actor_email=user.email,
+        app_id=rbac.PLATFORM_SCOPE,
+        action="connection.delete",
+        before={"id": connection_id, "base_url": connection.base_url},
     )
     session.commit()
     return {"ok": True}

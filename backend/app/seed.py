@@ -15,7 +15,7 @@ from typing import Any
 from sqlalchemy import delete, select
 
 from .db import SessionLocal, engine, init_db
-from .models import AppSpec, AuditEvent, Base, Grant, Record, User
+from .models import AppSpec, AuditEvent, Base, Connection, Grant, Record, User
 from .spec import validate_spec
 
 KYC_SPEC: dict[str, Any] = {
@@ -168,10 +168,12 @@ FLAGS_SPEC: dict[str, Any] = {
     "description": "Front-end over the existing flag service; no data is copied.",
     "icon": "toggle",
     "owner_role": "platform_eng",
+    # Reads through a registered connection: the host and credential live on
+    # the connection, so re-pointing the service touches no app spec.
     "datasource": {
         "kind": "rest",
-        "url": "http://127.0.0.1:8000/demo/flag-service/flags",
-        "auth_env": "FLAG_SERVICE_TOKEN",
+        "connection_id": "flag_service",
+        "resource": "flags",
         "id_field": "key",
     },
     "fields": [
@@ -215,6 +217,16 @@ FLAGS_SPEC: dict[str, Any] = {
     ],
 }
 
+CONNECTIONS = [
+    (
+        "flag_service",
+        "Flag service",
+        "http://127.0.0.1:8000/demo/flag-service",
+        "FLAG_SERVICE_TOKEN",
+        "Existing internal service. Apps read and write it; nothing is copied.",
+    ),
+]
+
 USERS = [
     ("u_amara", "amara@example.com", "Amara Okafor", "platform_admin"),
     ("u_priya", "priya@example.com", "Priya Nair", "ops_manager"),
@@ -224,6 +236,12 @@ USERS = [
 ]
 
 GRANTS = [
+    # Platform capabilities: who may author apps, and who may register data
+    # connections. Ops manages its own apps; connectivity stays with platform
+    # engineering, because a connection is a credential decision.
+    ("ops_manager", "platform", "create_app"),
+    ("platform_eng", "platform", "create_app"),
+    ("platform_eng", "platform", "manage_connections"),
     ("ops_analyst", "kyc_review", "view"),
     ("ops_analyst", "kyc_review", "act:request_info"),
     ("ops_manager", "kyc_review", "view"),
@@ -458,9 +476,21 @@ def seed(reset: bool = False) -> None:
         if session.scalars(select(AppSpec).limit(1)).first() and not reset:
             print("database already seeded; pass --reset to rebuild")
             return
-        for table in (AppSpec, Record, Grant, User, AuditEvent):
+        for table in (AppSpec, Record, Grant, User, AuditEvent, Connection):
             session.execute(delete(table))
 
+        for cid, cname, base_url, auth_env, note in CONNECTIONS:
+            session.add(
+                Connection(
+                    id=cid,
+                    name=cname,
+                    kind="rest",
+                    base_url=base_url,
+                    auth_env=auth_env,
+                    note=note,
+                    created_by="seed",
+                )
+            )
         for uid, email, name, roles in USERS:
             session.add(User(id=uid, email=email, name=name, roles=roles))
         for role, app_id, permission in GRANTS:

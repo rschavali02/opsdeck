@@ -10,6 +10,7 @@ export default function AppsPage() {
     queryKey: ["apps", currentEnv()],
     queryFn: api.apps,
   });
+  const me = useQuery({ queryKey: ["me"], queryFn: api.me });
 
   return (
     <div className="content">
@@ -18,6 +19,16 @@ export default function AppsPage() {
         Every app below is a spec plus grants — not a codebase. Adding the fourth app is a document,
         and it inherits the same auth, audit trail, and deploy pipeline as the first three.
       </p>
+      {me.data?.capabilities.create_app ? (
+        <div className="toolbar">
+          <Link to="/builder">
+            <button className="primary">Build an app</button>
+          </Link>
+          <Link to="/connections">
+            <button>Connections</button>
+          </Link>
+        </div>
+      ) : null}
       <ErrorBanner error={error} />
       <div className="cards">
         {(data ?? []).map((app) => (

@@ -12,6 +12,11 @@ Three apps ship seeded, matching the ones currently on Power Apps:
 
 None of them contains app-specific code. Each is a JSON document — see `backend/app/seed.py`.
 
+Apps 4 through 13 are made the same way, without an engineer: **Build an app** is a five-step form
+that infers a schema from pasted CSV/JSON or from a live read of a registered connection, and
+creates the app as one audited row. **Connections** is the registry of systems apps may read and
+write, credentials held as environment-variable names, reused across specs.
+
 ## Run it
 
 ```bash
@@ -44,9 +49,16 @@ The top-right selector switches persona (an IdP stand-in) and environment.
 5. **Change without deploy** — as Priya, open *Configure* on the KYC queue, rename it or add a
    filter, save. Dev shows it immediately; prod is unchanged until you promote. Both steps are
    audited and reversible.
-6. **Connectivity** — the feature-flag app's rows come from `/demo/flag-service/flags` over HTTP;
+6. **Connectivity** — the feature-flag app's rows come from the `flag_service` connection over HTTP;
    disabling a flag writes through to that service, and its token is referenced by env-var name so
-   no credential lives in the spec.
+   no credential lives in the spec. *Connections* → **Test** reads the endpoint an app would read.
+7. **Authoring** — as Priya, **Build an app**: name it, paste a CSV, and the fields, types, list
+   columns, filters, and likely PII are inferred and then editable in a form. It lands in dev owned
+   by her role and invisible to everyone else, with its rows imported and its creation audited. As
+   *Sam* the entry point is gone, and calling the API directly is denied — and logged.
+8. **Editing without a ticket** — *Configure* is now a form: labels, field types, choices, sensitive
+   flags, list columns, filters, and the action state machine (including four-eyes) are checkboxes.
+   The JSON view is still there as an escape hatch, over the same document.
 
 ## How it fits together
 
@@ -63,7 +75,10 @@ spec (JSON, versioned per env)  ──►  renderer (generic React screens)
 - `backend/app/spec.py` — the app-spec schema. This is the contract everything else reads.
 - `backend/app/rbac.py` — `(role, app, permission)` grants; `act:<id>` gates individual workflow actions.
 - `backend/app/audit.py` — append-only, hash-chained events plus `verify_chain`.
-- `backend/app/connectors.py` — internal storage and REST passthrough behind one interface.
+- `backend/app/connectors.py` — internal storage and REST passthrough behind one interface;
+  resolves a spec's `connection_id` + `resource` against the connection registry.
+- `backend/app/builder.py` — templates, type/PII inference from sample rows, and spec assembly. Pure
+  functions, so the wizard, the API, and any future "ask Devin for an app" path share one code path.
 - `backend/app/main.py` — the API; all data changes flow through spec-declared actions, which is what
   makes the audit trail complete rather than best-effort.
 - `frontend/src/pages/` — one renderer per screen type, driven entirely by the spec.
@@ -74,7 +89,10 @@ Prototype boundaries, listed so nobody mistakes them for oversights:
 
 - Auth is an `X-Opsdeck-User` header standing in for OIDC; roles would come from a group claim.
 - SQLite, not Postgres; no migrations.
-- The spec editor is validated JSON, not a form builder — see `MEMO.md` §3 for why that gap matters.
+- Connections are REST only: no Dataverse/SQL/OData drivers, no OAuth flow, no secret manager —
+  a credential is an env-var name the platform reads at call time.
+- The form editor covers what the spec can express today; a spec with several conditions per action
+  is editable only in the JSON view.
 - No scheduled jobs, notifications, file uploads, or per-row data-level permissions.
 
 `MEMO.md` holds the build-vs-buy analysis this prototype supports.

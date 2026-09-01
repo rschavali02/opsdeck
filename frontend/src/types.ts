@@ -36,12 +36,21 @@ export interface ActionSpec {
   style: "primary" | "danger" | "default";
 }
 
+export interface DataSource {
+  kind: "internal" | "rest";
+  connection_id: string;
+  resource: string;
+  url: string;
+  auth_env: string;
+  id_field: string;
+}
+
 export interface AppSpec {
   app_id: string;
   name: string;
   description: string;
   icon: string;
-  datasource: { kind: "internal" | "rest"; url: string; auth_env: string; id_field: string };
+  datasource: DataSource;
   fields: FieldSpec[];
   list_columns: string[];
   filters: FilterSpec[];
@@ -85,6 +94,47 @@ export interface Me {
   email: string;
   name: string;
   roles: string[];
+  capabilities: { create_app: boolean; manage_connections: boolean };
+}
+
+export interface Connection {
+  id: string;
+  name: string;
+  kind: string;
+  base_url: string;
+  auth_env: string;
+  credential_present: boolean;
+  note: string;
+  created_by: string;
+  created_at: string;
+  used_by: string[];
+}
+
+export interface ConnectionTest {
+  ok: boolean;
+  url: string;
+  status?: number;
+  rows?: number;
+  sample?: RecordRow[];
+  error?: string;
+}
+
+export interface Template {
+  id: string;
+  name: string;
+  summary: string;
+  governance: string;
+  spec: Partial<AppSpec>;
+}
+
+export interface InferredSchema {
+  fields: FieldSpec[];
+  id_field: string;
+  list_columns: string[];
+  filters: FilterSpec[];
+  default_sort: string;
+  status_field: string;
+  sample: RecordRow[];
 }
 
 export interface Persona {
