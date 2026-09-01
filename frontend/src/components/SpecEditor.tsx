@@ -123,21 +123,12 @@ export default function SpecEditor({
           ],
     });
 
-  const renameField = (index: number, label: string) => {
+  const renameField = (index: number, key: string) => {
     const field = spec.fields[index];
-    const next = slugify(label);
+    const next = slugify(key);
     const taken = spec.fields.some((f, i) => i !== index && f.name === next);
-    if (!next || taken || field.name === next) {
-      setField(index, { label });
-      return;
-    }
-    const renamed = renameEverywhere(spec, field.name, next);
-    onChange({
-      ...renamed,
-      fields: renamed.fields.map((f, i) =>
-        i === index ? { ...f, label, name: next } : f,
-      ),
-    });
+    if (!next || taken || field.name === next) return;
+    onChange(renameEverywhere(spec, field.name, next));
   };
 
   const addField = () =>
@@ -356,13 +347,22 @@ export default function SpecEditor({
           </thead>
           <tbody>
             {spec.fields.map((field, index) => (
-              <tr key={`${field.name}-${index}`}>
+              <tr key={index}>
                 <td>
                   <input
                     value={field.label}
-                    onChange={(e) => renameField(index, e.target.value)}
+                    onChange={(e) => setField(index, { label: e.target.value })}
                   />
-                  <div className="muted mono">{field.name}</div>
+                  {lockIdentity ? (
+                    <div className="muted mono">{field.name}</div>
+                  ) : (
+                    <input
+                      className="mono"
+                      value={field.name}
+                      title="Storage key. Renaming it after records exist orphans their values."
+                      onChange={(e) => renameField(index, e.target.value)}
+                    />
+                  )}
                 </td>
                 <td>
                   <select
@@ -472,20 +472,32 @@ export default function SpecEditor({
             four_eyes: raw.four_eyes ?? false,
           };
           return (
-            <div className="action-card" key={`${action.id}-${index}`}>
+            <div className="action-card" key={index}>
               <div className="form-grid">
                 <label>
                   Button label
                   <input
                     value={action.label}
                     onChange={(e) =>
-                      setAction(index, {
-                        label: e.target.value,
-                        id: slugify(e.target.value, "action"),
-                      })
+                      setAction(index, { label: e.target.value })
                     }
                   />
                 </label>
+                {lockIdentity ? null : (
+                  <label>
+                    Permission
+                    <input
+                      className="mono"
+                      value={action.id}
+                      title="Grants reference this id, so it is fixed once the app exists."
+                      onChange={(e) =>
+                        setAction(index, {
+                          id: slugify(e.target.value, "action"),
+                        })
+                      }
+                    />
+                  </label>
+                )}
                 <label>
                   Style
                   <select

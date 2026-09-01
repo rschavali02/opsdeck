@@ -18,9 +18,21 @@ import type { AppSpec, RecordRow } from "../types";
 const STEPS = ["Basics", "Data", "Design", "Access", "Review"] as const;
 const PERMISSIONS = ["view", "view_sensitive", "edit", "admin"];
 const SOURCES = [
-  { id: "blank", label: "Start from the template", hint: "Opsdeck stores the records." },
-  { id: "paste", label: "Paste sample data", hint: "CSV or JSON — fields are inferred." },
-  { id: "connection", label: "Read a connected service", hint: "Live data; nothing is copied." },
+  {
+    id: "blank",
+    label: "Start from the template",
+    hint: "Opsdeck stores the records.",
+  },
+  {
+    id: "paste",
+    label: "Paste sample data",
+    hint: "CSV or JSON — fields are inferred.",
+  },
+  {
+    id: "connection",
+    label: "Read a connected service",
+    hint: "Live data; nothing is copied.",
+  },
 ] as const;
 
 type Source = (typeof SOURCES)[number]["id"];
@@ -39,16 +51,26 @@ export default function BuilderPage() {
   const [resource, setResource] = useState("");
   const [spec, setSpec] = useState<AppSpec | null>(null);
   const [rows, setRows] = useState<RecordRow[]>([]);
-  const [grants, setGrants] = useState<{ role: string; permission: string }[]>([]);
+  const [grants, setGrants] = useState<{ role: string; permission: string }[]>(
+    [],
+  );
   const [grantRole, setGrantRole] = useState("");
   const [grantPermission, setGrantPermission] = useState("view");
   const [publishToProd, setPublishToProd] = useState(false);
 
   const me = useQuery({ queryKey: ["me"], queryFn: api.me });
-  const templates = useQuery({ queryKey: ["templates"], queryFn: api.templates });
+  const templates = useQuery({
+    queryKey: ["templates"],
+    queryFn: api.templates,
+  });
   const personas = useQuery({ queryKey: ["personas"], queryFn: api.personas });
-  const connections = useQuery({ queryKey: ["connections"], queryFn: api.connections });
-  const roles = [...new Set((personas.data ?? []).flatMap((p) => p.roles))].sort();
+  const connections = useQuery({
+    queryKey: ["connections"],
+    queryFn: api.connections,
+  });
+  const roles = [
+    ...new Set((personas.data ?? []).flatMap((p) => p.roles)),
+  ].sort();
 
   const draft = useMutation({
     mutationFn: () =>
@@ -70,6 +92,27 @@ export default function BuilderPage() {
     },
   });
 
+  /** Renaming a field's storage key would leave the pending sample rows keyed
+   * by the old name, so move the values with it. */
+  const editSpec = (next: AppSpec) => {
+    const renames = (spec?.fields ?? [])
+      .map((field, index) => [field.name, next.fields[index]?.name] as const)
+      .filter(([from, to]) => to && from !== to);
+    if (renames.length) {
+      setRows(
+        rows.map((row) =>
+          Object.fromEntries(
+            Object.entries(row).map(([key, value]) => [
+              renames.find(([from]) => from === key)?.[1] ?? key,
+              value,
+            ]),
+          ),
+        ),
+      );
+    }
+    setSpec(next);
+  };
+
   const create = useMutation({
     mutationFn: () =>
       api.createApp({
@@ -87,9 +130,9 @@ export default function BuilderPage() {
       <div className="content">
         <h1>Build an app</h1>
         <div className="banner">
-          Creating apps needs the <code>create_app</code> platform permission. Switch to Priya (ops
-          manager) or Dev (platform engineering) to try it — the attempt you just made is in the
-          audit trail either way.
+          Creating apps needs the <code>create_app</code> platform permission.
+          Switch to Priya (ops manager) or Dev (platform engineering) to try it
+          — the attempt you just made is in the audit trail either way.
         </div>
       </div>
     );
@@ -104,8 +147,9 @@ export default function BuilderPage() {
     <div className="content">
       <h1>Build an app</h1>
       <p className="sub">
-        Five steps, no code. What you produce is a spec — the same document the three seeded apps
-        are made of — so app #13 costs a form, not a repository.
+        Five steps, no code. What you produce is a spec — the same document the
+        three seeded apps are made of — so app #13 costs a form, not a
+        repository.
       </p>
       <div className="steps">
         {STEPS.map((label, index) => (
@@ -137,11 +181,17 @@ export default function BuilderPage() {
             </label>
             <label>
               App ID
-              <input value={appId} onChange={(e) => setAppId(slugify(e.target.value, "app"))} />
+              <input
+                value={appId}
+                onChange={(e) => setAppId(slugify(e.target.value, "app"))}
+              />
             </label>
             <label>
               Owner role
-              <select value={ownerRole} onChange={(e) => setOwnerRole(e.target.value)}>
+              <select
+                value={ownerRole}
+                onChange={(e) => setOwnerRole(e.target.value)}
+              >
                 <option value="">— choose a role —</option>
                 {roles.map((role) => (
                   <option key={role} value={role}>
@@ -196,13 +246,15 @@ export default function BuilderPage() {
               <textarea
                 className="spec-editor"
                 style={{ minHeight: 180 }}
-                placeholder={"vendor_id,vendor_name,tier,status\nV-1,Northwind,strategic,active"}
+                placeholder={
+                  "vendor_id,vendor_name,tier,status\nV-1,Northwind,strategic,active"
+                }
                 value={sampleText}
                 onChange={(e) => setSampleText(e.target.value)}
               />
               <span className="muted">
-                Types, list columns, filters, and likely PII are inferred from what you paste. Every
-                guess is editable on the next step.
+                Types, list columns, filters, and likely PII are inferred from
+                what you paste. Every guess is editable on the next step.
               </span>
             </label>
           ) : null}
@@ -210,7 +262,10 @@ export default function BuilderPage() {
             <div className="form-grid">
               <label>
                 Connection
-                <select value={connectionId} onChange={(e) => setConnectionId(e.target.value)}>
+                <select
+                  value={connectionId}
+                  onChange={(e) => setConnectionId(e.target.value)}
+                >
                   <option value="">— choose —</option>
                   {(connections.data?.items ?? []).map((connection) => (
                     <option key={connection.id} value={connection.id}>
@@ -228,8 +283,8 @@ export default function BuilderPage() {
                 />
               </label>
               <span className="muted wide">
-                The app reads and writes the service directly. Opsdeck keeps no copy, and the
-                credential stays an environment variable name.
+                The app reads and writes the service directly. Opsdeck keeps no
+                copy, and the credential stays an environment variable name.
               </span>
             </div>
           ) : null}
@@ -238,10 +293,16 @@ export default function BuilderPage() {
 
       {step === 2 && spec ? (
         <>
-          <SpecEditor spec={spec} onChange={setSpec} connections={connections.data?.items ?? []} roles={roles} />
+          <SpecEditor
+            spec={spec}
+            onChange={editSpec}
+            connections={connections.data?.items ?? []}
+            roles={roles}
+          />
           {rows.length ? (
             <div className="banner ok">
-              {rows.length} row{rows.length === 1 ? "" : "s"} will be imported into dev on create.
+              {rows.length} row{rows.length === 1 ? "" : "s"} will be imported
+              into dev on create.
             </div>
           ) : null}
         </>
@@ -251,9 +312,9 @@ export default function BuilderPage() {
         <section className="panel">
           <h3>Who can use it</h3>
           <p className="muted">
-            <strong>{spec.owner_role || "nobody"}</strong> gets view, edit, admin and every action
-            on create. Everyone else sees nothing until you add them here — a new app is not born
-            open.
+            <strong>{spec.owner_role || "nobody"}</strong> gets view, edit,
+            admin and every action on create. Everyone else sees nothing until
+            you add them here — a new app is not born open.
           </p>
           <table>
             <thead>
@@ -273,7 +334,9 @@ export default function BuilderPage() {
                   <td>
                     <button
                       className="danger"
-                      onClick={() => setGrants(grants.filter((_, i) => i !== index))}
+                      onClick={() =>
+                        setGrants(grants.filter((_, i) => i !== index))
+                      }
                     >
                       ×
                     </button>
@@ -283,7 +346,10 @@ export default function BuilderPage() {
             </tbody>
           </table>
           <div className="toolbar" style={{ marginTop: 10 }}>
-            <select value={grantRole} onChange={(e) => setGrantRole(e.target.value)}>
+            <select
+              value={grantRole}
+              onChange={(e) => setGrantRole(e.target.value)}
+            >
               <option value="">— role —</option>
               {roles.map((role) => (
                 <option key={role} value={role}>
@@ -291,18 +357,31 @@ export default function BuilderPage() {
                 </option>
               ))}
             </select>
-            <select value={grantPermission} onChange={(e) => setGrantPermission(e.target.value)}>
-              {[...PERMISSIONS, ...spec.actions.map((a) => `act:${a.id}`)].map((permission) => (
-                <option key={permission} value={permission}>
-                  {permission}
-                </option>
-              ))}
+            <select
+              value={grantPermission}
+              onChange={(e) => setGrantPermission(e.target.value)}
+            >
+              {[...PERMISSIONS, ...spec.actions.map((a) => `act:${a.id}`)].map(
+                (permission) => (
+                  <option key={permission} value={permission}>
+                    {permission}
+                  </option>
+                ),
+              )}
             </select>
             <button
               disabled={!grantRole}
               onClick={() => {
-                if (!grants.some((g) => g.role === grantRole && g.permission === grantPermission))
-                  setGrants([...grants, { role: grantRole, permission: grantPermission }]);
+                if (
+                  !grants.some(
+                    (g) =>
+                      g.role === grantRole && g.permission === grantPermission,
+                  )
+                )
+                  setGrants([
+                    ...grants,
+                    { role: grantRole, permission: grantPermission },
+                  ]);
               }}
             >
               Add
@@ -316,7 +395,8 @@ export default function BuilderPage() {
           <h3>{spec.name}</h3>
           <ul className="review">
             <li>
-              <code>{spec.app_id}</code> · owned by <strong>{spec.owner_role || "nobody"}</strong>
+              <code>{spec.app_id}</code> · owned by{" "}
+              <strong>{spec.owner_role || "nobody"}</strong>
             </li>
             <li>
               {spec.datasource.kind === "internal"
@@ -324,12 +404,15 @@ export default function BuilderPage() {
                 : `Reads ${spec.datasource.connection_id || spec.datasource.url}/${spec.datasource.resource}`}
             </li>
             <li>
-              {spec.fields.length} fields ({spec.fields.filter((f) => f.sensitive).length}{" "}
-              sensitive), {spec.actions.length} actions
+              {spec.fields.length} fields (
+              {spec.fields.filter((f) => f.sensitive).length} sensitive),{" "}
+              {spec.actions.length} actions
             </li>
             <li>
-              {spec.actions.filter((a) => a.four_eyes).length} action(s) require a second person;{" "}
-              {spec.actions.filter((a) => a.requires_reason).length} require a written reason
+              {spec.actions.filter((a) => a.four_eyes).length} action(s) require
+              a second person;{" "}
+              {spec.actions.filter((a) => a.requires_reason).length} require a
+              written reason
             </li>
             <li>{grants.length} extra grant(s) beyond the owner role</li>
           </ul>
@@ -364,15 +447,22 @@ export default function BuilderPage() {
               checked={publishToProd}
               onChange={(e) => setPublishToProd(e.target.checked)}
             />
-            Publish to prod as well (otherwise it lands in dev and you promote it later)
+            Publish to prod as well (otherwise it lands in dev and you promote
+            it later)
           </label>
         </section>
       ) : null}
 
       <div className="toolbar" style={{ marginTop: 16 }}>
-        {step > 0 ? <button onClick={() => setStep(step - 1)}>Back</button> : null}
+        {step > 0 ? (
+          <button onClick={() => setStep(step - 1)}>Back</button>
+        ) : null}
         {step === 1 ? (
-          <button className="primary" onClick={() => draft.mutate()} disabled={draft.isPending}>
+          <button
+            className="primary"
+            onClick={() => draft.mutate()}
+            disabled={draft.isPending}
+          >
             {draft.isPending ? "Reading…" : "Build the draft"}
           </button>
         ) : null}
@@ -386,7 +476,11 @@ export default function BuilderPage() {
           </button>
         ) : null}
         {step === STEPS.length - 1 ? (
-          <button className="primary" onClick={() => create.mutate()} disabled={create.isPending}>
+          <button
+            className="primary"
+            onClick={() => create.mutate()}
+            disabled={create.isPending}
+          >
             {create.isPending ? "Creating…" : "Create app"}
           </button>
         ) : null}
