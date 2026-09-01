@@ -7,7 +7,13 @@
  * is still reachable through the JSON view — the form is a nicer keyboard,
  * not a smaller product.
  */
-import type { ActionSpec, AppSpec, Connection, FieldSpec, FieldType } from "../types";
+import type {
+  ActionSpec,
+  AppSpec,
+  Connection,
+  FieldSpec,
+  FieldType,
+} from "../types";
 
 const FIELD_TYPES: FieldType[] = [
   "string",
@@ -25,26 +31,37 @@ export function slugify(value: string, fallback = "field"): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "");
-  return /^[a-z]/.test(slug) ? slug.slice(0, 40) : `${fallback}_${slug}`.slice(0, 40);
+  return /^[a-z]/.test(slug)
+    ? slug.slice(0, 40)
+    : `${fallback}_${slug}`.slice(0, 40);
 }
 
 /** Editing a field name would orphan every reference to it, so rename the
  * references too rather than leaving the author with a broken spec. */
 function renameEverywhere(spec: AppSpec, from: string, to: string): AppSpec {
   const swapKey = (record: Record<string, unknown>) =>
-    Object.fromEntries(Object.entries(record).map(([k, v]) => [k === from ? to : k, v]));
+    Object.fromEntries(
+      Object.entries(record).map(([k, v]) => [k === from ? to : k, v]),
+    );
   return {
     ...spec,
     list_columns: spec.list_columns.map((c) => (c === from ? to : c)),
-    filters: spec.filters.map((f) => (f.field === from ? { ...f, field: to } : f)),
+    filters: spec.filters.map((f) =>
+      f.field === from ? { ...f, field: to } : f,
+    ),
     default_sort:
       spec.default_sort.replace(/^-/, "") === from
         ? `${spec.default_sort.startsWith("-") ? "-" : ""}${to}`
         : spec.default_sort,
-    actions: spec.actions.map((a) => ({ ...a, sets: swapKey(a.sets), when: swapKey(a.when) })),
+    actions: spec.actions.map((a) => ({
+      ...a,
+      sets: swapKey(a.sets),
+      when: swapKey(a.when),
+    })),
     datasource: {
       ...spec.datasource,
-      id_field: spec.datasource.id_field === from ? to : spec.datasource.id_field,
+      id_field:
+        spec.datasource.id_field === from ? to : spec.datasource.id_field,
     },
   };
 }
@@ -76,9 +93,15 @@ export default function SpecEditor({
 }: Props) {
   const set = (patch: Partial<AppSpec>) => onChange({ ...spec, ...patch });
   const setField = (index: number, patch: Partial<FieldSpec>) =>
-    set({ fields: spec.fields.map((f, i) => (i === index ? { ...f, ...patch } : f)) });
+    set({
+      fields: spec.fields.map((f, i) => (i === index ? { ...f, ...patch } : f)),
+    });
   const setAction = (index: number, patch: Partial<ActionSpec>) =>
-    set({ actions: spec.actions.map((a, i) => (i === index ? { ...a, ...patch } : a)) });
+    set({
+      actions: spec.actions.map((a, i) =>
+        i === index ? { ...a, ...patch } : a,
+      ),
+    });
 
   const toggleColumn = (name: string) =>
     set({
@@ -92,7 +115,11 @@ export default function SpecEditor({
         ? spec.filters.filter((f) => f.field !== field.name)
         : [
             ...spec.filters,
-            { field: field.name, label: field.label, kind: field.type === "enum" ? "select" : "search" },
+            {
+              field: field.name,
+              label: field.label,
+              kind: field.type === "enum" ? "select" : "search",
+            },
           ],
     });
 
@@ -107,7 +134,9 @@ export default function SpecEditor({
     const renamed = renameEverywhere(spec, field.name, next);
     onChange({
       ...renamed,
-      fields: renamed.fields.map((f, i) => (i === index ? { ...f, label, name: next } : f)),
+      fields: renamed.fields.map((f, i) =>
+        i === index ? { ...f, label, name: next } : f,
+      ),
     });
   };
 
@@ -154,7 +183,9 @@ export default function SpecEditor({
       ],
     });
 
-  const writableFields = spec.fields.filter((f) => f.name !== "last_actor_email");
+  const writableFields = spec.fields.filter(
+    (f) => f.name !== "last_actor_email",
+  );
 
   return (
     <div className="spec-form">
@@ -163,7 +194,10 @@ export default function SpecEditor({
         <div className="form-grid">
           <label>
             Name
-            <input value={spec.name} onChange={(e) => set({ name: e.target.value })} />
+            <input
+              value={spec.name}
+              onChange={(e) => set({ name: e.target.value })}
+            />
           </label>
           <label>
             App ID
@@ -226,7 +260,11 @@ export default function SpecEditor({
                   disabled={lockIdentity}
                   onChange={(e) =>
                     set({
-                      datasource: { ...spec.datasource, connection_id: e.target.value, url: "" },
+                      datasource: {
+                        ...spec.datasource,
+                        connection_id: e.target.value,
+                        url: "",
+                      },
                     })
                   }
                 >
@@ -242,7 +280,9 @@ export default function SpecEditor({
                 {spec.datasource.connection_id ? "Resource path" : "URL"}
                 <input
                   value={
-                    spec.datasource.connection_id ? spec.datasource.resource : spec.datasource.url
+                    spec.datasource.connection_id
+                      ? spec.datasource.resource
+                      : spec.datasource.url
                   }
                   disabled={lockIdentity}
                   onChange={(e) =>
@@ -262,7 +302,9 @@ export default function SpecEditor({
               value={spec.datasource.id_field}
               disabled={lockIdentity}
               onChange={(e) =>
-                set({ datasource: { ...spec.datasource, id_field: e.target.value } })
+                set({
+                  datasource: { ...spec.datasource, id_field: e.target.value },
+                })
               }
             >
               {spec.fields.map((f) => (
@@ -274,7 +316,10 @@ export default function SpecEditor({
           </label>
           <label>
             Default sort
-            <select value={spec.default_sort} onChange={(e) => set({ default_sort: e.target.value })}>
+            <select
+              value={spec.default_sort}
+              onChange={(e) => set({ default_sort: e.target.value })}
+            >
               <option value="">— none —</option>
               {spec.fields.flatMap((f) => [
                 <option key={f.name} value={f.name}>
@@ -300,8 +345,12 @@ export default function SpecEditor({
               <th title="Shown as a column in the list">List</th>
               <th title="Offered as a filter above the list">Filter</th>
               <th>Required</th>
-              <th title="Only editable by an action, never typed in">Read-only</th>
-              <th title="Hidden unless the viewer has view_sensitive">Sensitive</th>
+              <th title="Only editable by an action, never typed in">
+                Read-only
+              </th>
+              <th title="Hidden unless the viewer has view_sensitive">
+                Sensitive
+              </th>
               <th />
             </tr>
           </thead>
@@ -309,13 +358,18 @@ export default function SpecEditor({
             {spec.fields.map((field, index) => (
               <tr key={`${field.name}-${index}`}>
                 <td>
-                  <input value={field.label} onChange={(e) => renameField(index, e.target.value)} />
+                  <input
+                    value={field.label}
+                    onChange={(e) => renameField(index, e.target.value)}
+                  />
                   <div className="muted mono">{field.name}</div>
                 </td>
                 <td>
                   <select
                     value={field.type}
-                    onChange={(e) => setField(index, { type: e.target.value as FieldType })}
+                    onChange={(e) =>
+                      setField(index, { type: e.target.value as FieldType })
+                    }
                   >
                     {FIELD_TYPES.map((t) => (
                       <option key={t} value={t}>
@@ -360,21 +414,27 @@ export default function SpecEditor({
                   <input
                     type="checkbox"
                     checked={field.required}
-                    onChange={(e) => setField(index, { required: e.target.checked })}
+                    onChange={(e) =>
+                      setField(index, { required: e.target.checked })
+                    }
                   />
                 </td>
                 <td>
                   <input
                     type="checkbox"
                     checked={field.readonly}
-                    onChange={(e) => setField(index, { readonly: e.target.checked })}
+                    onChange={(e) =>
+                      setField(index, { readonly: e.target.checked })
+                    }
                   />
                 </td>
                 <td>
                   <input
                     type="checkbox"
                     checked={field.sensitive}
-                    onChange={(e) => setField(index, { sensitive: e.target.checked })}
+                    onChange={(e) =>
+                      setField(index, { sensitive: e.target.checked })
+                    }
                   />
                 </td>
                 <td>
@@ -389,8 +449,8 @@ export default function SpecEditor({
         <div className="toolbar" style={{ marginTop: 10 }}>
           <button onClick={addField}>Add field</button>
           <span className="muted">
-            Sensitive fields are redacted for anyone without <code>view_sensitive</code>, and the
-            redaction is recorded.
+            Sensitive fields are redacted for anyone without{" "}
+            <code>view_sensitive</code>, and the redaction is recorded.
           </span>
         </div>
       </section>
@@ -398,125 +458,152 @@ export default function SpecEditor({
       <section className="panel">
         <h3>Actions</h3>
         <p className="muted">
-          An action is the only way a record changes state. Each one becomes its own permission
-          (<code>act:id</code>) and its own audit event.
+          An action is the only way a record changes state. Each one becomes its
+          own permission (<code>act:id</code>) and its own audit event.
         </p>
-        {spec.actions.map((action, index) => (
-          <div className="action-card" key={`${action.id}-${index}`}>
-            <div className="form-grid">
-              <label>
-                Button label
-                <input
-                  value={action.label}
-                  onChange={(e) =>
-                    setAction(index, {
-                      label: e.target.value,
-                      id: slugify(e.target.value, "action"),
-                    })
+        {spec.actions.map((raw, index) => {
+          // A hand-written spec may omit optional keys; the editor reads them all.
+          const action: ActionSpec = {
+            ...raw,
+            style: raw.style ?? "default",
+            sets: raw.sets ?? {},
+            when: raw.when ?? {},
+            requires_reason: raw.requires_reason ?? false,
+            four_eyes: raw.four_eyes ?? false,
+          };
+          return (
+            <div className="action-card" key={`${action.id}-${index}`}>
+              <div className="form-grid">
+                <label>
+                  Button label
+                  <input
+                    value={action.label}
+                    onChange={(e) =>
+                      setAction(index, {
+                        label: e.target.value,
+                        id: slugify(e.target.value, "action"),
+                      })
+                    }
+                  />
+                </label>
+                <label>
+                  Style
+                  <select
+                    value={action.style}
+                    onChange={(e) =>
+                      setAction(index, {
+                        style: e.target.value as ActionSpec["style"],
+                      })
+                    }
+                  >
+                    <option value="default">default</option>
+                    <option value="primary">primary</option>
+                    <option value="danger">danger</option>
+                  </select>
+                </label>
+                <label>
+                  Sets field
+                  <select
+                    value={Object.keys(action.sets)[0] ?? ""}
+                    onChange={(e) => {
+                      const name = e.target.value;
+                      setAction(index, {
+                        sets: name
+                          ? { [name]: Object.values(action.sets)[0] ?? "" }
+                          : {},
+                      });
+                    }}
+                  >
+                    <option value="">— nothing —</option>
+                    {writableFields.map((f) => (
+                      <option key={f.name} value={f.name}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  to value
+                  <ValueInput
+                    field={spec.fields.find(
+                      (f) => f.name === Object.keys(action.sets)[0],
+                    )}
+                    value={Object.values(action.sets)[0]}
+                    onChange={(value) => {
+                      const name = Object.keys(action.sets)[0];
+                      if (name) setAction(index, { sets: { [name]: value } });
+                    }}
+                  />
+                </label>
+                <label>
+                  Only when
+                  <select
+                    value={Object.keys(action.when)[0] ?? ""}
+                    onChange={(e) => {
+                      const name = e.target.value;
+                      setAction(index, {
+                        when: name
+                          ? { [name]: Object.values(action.when)[0] ?? "" }
+                          : {},
+                      });
+                    }}
+                  >
+                    <option value="">— always available —</option>
+                    {spec.fields.map((f) => (
+                      <option key={f.name} value={f.name}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  equals
+                  <ValueInput
+                    field={spec.fields.find(
+                      (f) => f.name === Object.keys(action.when)[0],
+                    )}
+                    value={Object.values(action.when)[0]}
+                    onChange={(value) => {
+                      const name = Object.keys(action.when)[0];
+                      if (name) setAction(index, { when: { [name]: value } });
+                    }}
+                  />
+                </label>
+              </div>
+              <div className="toolbar">
+                <label className="inline">
+                  <input
+                    type="checkbox"
+                    checked={action.requires_reason}
+                    onChange={(e) =>
+                      setAction(index, { requires_reason: e.target.checked })
+                    }
+                  />
+                  Require a written reason
+                </label>
+                <label className="inline">
+                  <input
+                    type="checkbox"
+                    checked={action.four_eyes}
+                    onChange={(e) =>
+                      setAction(index, { four_eyes: e.target.checked })
+                    }
+                  />
+                  Four-eyes (a second person must act)
+                </label>
+                <code>act:{action.id}</code>
+                <button
+                  className="danger"
+                  onClick={() =>
+                    set({ actions: spec.actions.filter((_, i) => i !== index) })
                   }
-                />
-              </label>
-              <label>
-                Style
-                <select
-                  value={action.style}
-                  onChange={(e) =>
-                    setAction(index, { style: e.target.value as ActionSpec["style"] })
-                  }
                 >
-                  <option value="default">default</option>
-                  <option value="primary">primary</option>
-                  <option value="danger">danger</option>
-                </select>
-              </label>
-              <label>
-                Sets field
-                <select
-                  value={Object.keys(action.sets)[0] ?? ""}
-                  onChange={(e) => {
-                    const name = e.target.value;
-                    setAction(index, {
-                      sets: name ? { [name]: Object.values(action.sets)[0] ?? "" } : {},
-                    });
-                  }}
-                >
-                  <option value="">— nothing —</option>
-                  {writableFields.map((f) => (
-                    <option key={f.name} value={f.name}>
-                      {f.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                to value
-                <ValueInput
-                  field={spec.fields.find((f) => f.name === Object.keys(action.sets)[0])}
-                  value={Object.values(action.sets)[0]}
-                  onChange={(value) => {
-                    const name = Object.keys(action.sets)[0];
-                    if (name) setAction(index, { sets: { [name]: value } });
-                  }}
-                />
-              </label>
-              <label>
-                Only when
-                <select
-                  value={Object.keys(action.when)[0] ?? ""}
-                  onChange={(e) => {
-                    const name = e.target.value;
-                    setAction(index, {
-                      when: name ? { [name]: Object.values(action.when)[0] ?? "" } : {},
-                    });
-                  }}
-                >
-                  <option value="">— always available —</option>
-                  {spec.fields.map((f) => (
-                    <option key={f.name} value={f.name}>
-                      {f.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                equals
-                <ValueInput
-                  field={spec.fields.find((f) => f.name === Object.keys(action.when)[0])}
-                  value={Object.values(action.when)[0]}
-                  onChange={(value) => {
-                    const name = Object.keys(action.when)[0];
-                    if (name) setAction(index, { when: { [name]: value } });
-                  }}
-                />
-              </label>
+                  Remove
+                </button>
+              </div>
             </div>
-            <div className="toolbar">
-              <label className="inline">
-                <input
-                  type="checkbox"
-                  checked={action.requires_reason}
-                  onChange={(e) => setAction(index, { requires_reason: e.target.checked })}
-                />
-                Require a written reason
-              </label>
-              <label className="inline">
-                <input
-                  type="checkbox"
-                  checked={action.four_eyes}
-                  onChange={(e) => setAction(index, { four_eyes: e.target.checked })}
-                />
-                Four-eyes (a second person must act)
-              </label>
-              <code>act:{action.id}</code>
-              <button
-                className="danger"
-                onClick={() => set({ actions: spec.actions.filter((_, i) => i !== index) })}
-              >
-                Remove
-              </button>
-            </div>
-          </div>
-        ))}
+          );
+        })}
         <button onClick={addAction}>Add action</button>
       </section>
     </div>
@@ -535,7 +622,10 @@ function ValueInput({
   if (!field) return <input disabled placeholder="pick a field first" />;
   if (field.type === "bool") {
     return (
-      <select value={String(Boolean(value))} onChange={(e) => onChange(e.target.value === "true")}>
+      <select
+        value={String(Boolean(value))}
+        onChange={(e) => onChange(e.target.value === "true")}
+      >
         <option value="true">true</option>
         <option value="false">false</option>
       </select>
@@ -543,7 +633,10 @@ function ValueInput({
   }
   if (field.type === "enum") {
     return (
-      <select value={String(value ?? "")} onChange={(e) => onChange(e.target.value)}>
+      <select
+        value={String(value ?? "")}
+        onChange={(e) => onChange(e.target.value)}
+      >
         <option value="">— pick —</option>
         {field.options.map((option) => (
           <option key={option} value={option}>
@@ -554,6 +647,9 @@ function ValueInput({
     );
   }
   return (
-    <input value={String(value ?? "")} onChange={(e) => onChange(coerce(field, e.target.value))} />
+    <input
+      value={String(value ?? "")}
+      onChange={(e) => onChange(coerce(field, e.target.value))}
+    />
   );
 }

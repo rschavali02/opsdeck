@@ -15,6 +15,8 @@ import json
 import re
 from typing import Any
 
+from .spec import ActionSpec, FieldSpec, FilterSpec
+
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}([T ].*)?$")
 BOOLISH = {"true", "false", "yes", "no"}
 # Column names that are personal data in every fintech schema we have seen.
@@ -400,4 +402,10 @@ def draft_spec(
             spec["list_columns"] = inferred["list_columns"]
             spec["filters"] = inferred["filters"]
             spec["default_sort"] = inferred["default_sort"]
+    # Templates are written sparsely, so fill every optional key through the
+    # models: a draft is edited as a whole document, and the editor should not
+    # have to guess what a missing key meant.
+    spec["fields"] = [FieldSpec(**f).model_dump() for f in spec["fields"]]
+    spec["filters"] = [FilterSpec(**f).model_dump() for f in spec["filters"]]
+    spec["actions"] = [ActionSpec(**a).model_dump() for a in spec["actions"]]
     return spec

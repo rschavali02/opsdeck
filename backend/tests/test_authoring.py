@@ -125,6 +125,11 @@ def test_draft_merges_a_template_with_the_authors_data(client: TestClient) -> No
     names = {f["name"] for f in spec["fields"]}
     assert {"subject", "status"} <= names and {"vendor_name", "tax_id"} <= names
     assert spec["datasource"]["id_field"] == "vendor_id"
+    # A draft is edited as a whole document, so no optional key may be missing.
+    for action in spec["actions"]:
+        assert {"sets", "when", "style", "requires_reason", "four_eyes"} <= action.keys()
+    for field in spec["fields"]:
+        assert {"options", "required", "readonly", "sensitive"} <= field.keys()
 
 
 def test_authored_app_inherits_rbac_and_redaction(client: TestClient) -> None:
