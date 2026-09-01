@@ -128,7 +128,13 @@ export default function SpecEditor({
     const next = slugify(key);
     const taken = spec.fields.some((f, i) => i !== index && f.name === next);
     if (!next || taken || field.name === next) return;
-    onChange(renameEverywhere(spec, field.name, next));
+    const renamed = renameEverywhere(spec, field.name, next);
+    onChange({
+      ...renamed,
+      fields: renamed.fields.map((f, i) =>
+        i === index ? { ...f, name: next } : f,
+      ),
+    });
   };
 
   const addField = () =>
