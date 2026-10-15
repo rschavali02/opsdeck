@@ -53,6 +53,14 @@ def test_sensitive_fields_are_redacted_without_grant(client: TestClient) -> None
     assert manager["record"]["tax_id"] == "***-**-4412"
 
 
+def test_default_sort_orders_numbers_numerically(client: TestClient) -> None:
+    rows = client.get(
+        "/api/apps/refunds/records", headers=as_user(client, "priya@example.com")
+    ).json()["items"]
+    amounts = [float(r["amount_usd"]) for r in rows]
+    assert amounts == sorted(amounts, reverse=True)
+
+
 def test_action_requires_permission_and_is_audited(client: TestClient) -> None:
     denied = client.post(
         "/api/apps/kyc_review/records/KYC-1042/actions/approve",

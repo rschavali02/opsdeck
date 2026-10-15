@@ -4,6 +4,7 @@ import { useParams } from "react-router-dom";
 
 import { api } from "../api";
 import { ErrorBanner } from "../components/common";
+import SpecEditor from "../components/SpecEditor";
 import type { AppSpec } from "../types";
 
 const PERMISSIONS = ["view", "view_sensitive", "edit", "admin"];
@@ -11,11 +12,15 @@ const PERMISSIONS = ["view", "view_sensitive", "edit", "admin"];
 export default function AppAdminPage() {
   const { appId = "" } = useParams();
   const queryClient = useQueryClient();
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState<AppSpec | null>(null);
+  const [json, setJson] = useState(false);
+  const [jsonDraft, setJsonDraft] = useState("");
+  const [jsonError, setJsonError] = useState("");
   const [note, setNote] = useState("");
   const [message, setMessage] = useState("");
   const [role, setRole] = useState("");
   const [permission, setPermission] = useState("view");
+  const [importText, setImportText] = useState("");
 
   // Config always starts from dev: prod is only reachable through promote.
   const devSpec = useQuery({
@@ -32,10 +37,30 @@ export default function AppAdminPage() {
   });
   const versions = useQuery({ queryKey: ["versions", appId], queryFn: () => api.versions(appId) });
   const grants = useQuery({ queryKey: ["grants", appId], queryFn: () => api.grants(appId) });
+  const connections = useQuery({ queryKey: ["connections"], queryFn: api.connections });
+  const personas = useQuery({ queryKey: ["personas"], queryFn: api.personas });
+  const roles = [...new Set((personas.data ?? []).flatMap((p) => p.roles))].sort();
 
   useEffect(() => {
-    if (devSpec.data) setDraft(JSON.stringify(devSpec.data.spec, null, 2));
+    if (devSpec.data) setDraft(devSpec.data.spec);
   }, [devSpec.data]);
+
+  // The JSON view is an escape hatch, not a second source of truth: it hands
+  // the parsed document back to the same draft the form edits.
+  const openJson = () => {
+    setJsonDraft(JSON.stringify(draft, null, 2));
+    setJsonError("");
+    setJson(true);
+  };
+  const applyJson = () => {
+    try {
+      setDraft(JSON.parse(jsonDraft) as AppSpec);
+      setJsonError("");
+      setJson(false);
+    } catch (error) {
+      setJsonError(error instanceof Error ? error.message : String(error));
+    }
+  };
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["dev-spec", appId] });
@@ -44,7 +69,7 @@ export default function AppAdminPage() {
   };
 
   const save = useMutation({
-    mutationFn: () => api.saveSpec(appId, JSON.parse(draft) as AppSpec, note),
+    mutationFn: () => api.saveSpec(appId, draft as AppSpec, note),
     onSuccess: (result) => {
       setMessage(`Saved to dev as v${result.version}. Promote when you're ready for prod.`);
       setNote("");
@@ -76,6 +101,14 @@ export default function AppAdminPage() {
     mutationFn: (grantId: number) => api.removeGrant(grantId),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["grants", appId] }),
   });
+  const importRows = useMutation({
+    mutationFn: () => api.importRows(appId, importText, "bulk import"),
+    onSuccess: (result) => {
+      setMessage(`Imported ${result.imported} rows into ${result.env}.`);
+      setImportText("");
+      queryClient.invalidateQueries({ queryKey: ["records", appId] });
+    },
+  });
 
   const actionPermissions = (devSpec.data?.spec.actions ?? []).map((a) => `act:${a.id}`);
 
@@ -87,19 +120,42 @@ export default function AppAdminPage() {
         deploy. Promotion to prod is a separate, audited step.
       </p>
       <ErrorBanner
-        error={save.error ?? promote.error ?? rollback.error ?? addGrant.error ?? devSpec.error}
+        error={
+          save.error ??
+          promote.error ??
+          rollback.error ??
+          addGrant.error ??
+          importRows.error ??
+          devSpec.error
+        }
       />
+      {jsonError ? <div className="banner error">{jsonError}</div> : null}
       {message ? <div className="banner ok">{message}</div> : null}
 
       <div className="row">
         <div className="grow">
-          <h2>App definition</h2>
-          <textarea
-            className="spec-editor"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            spellCheck={false}
-          />
+          <div className="toolbar">
+            <h2 style={{ marginRight: "auto" }}>App definition</h2>
+            <button onClick={() => (json ? applyJson() : openJson())}>
+              {json ? "Apply JSON" : "Edit as JSON"}
+            </button>
+          </div>
+          {json ? (
+            <textarea
+              className="spec-editor"
+              value={jsonDraft}
+              onChange={(e) => setJsonDraft(e.target.value)}
+              spellCheck={false}
+            />
+          ) : draft ? (
+            <SpecEditor
+              spec={draft}
+              onChange={setDraft}
+              connections={connections.data?.items ?? []}
+              roles={roles}
+              lockIdentity
+            />
+          ) : null}
           <div className="toolbar" style={{ marginTop: 10 }}>
             <input
               placeholder="What changed and why"
@@ -117,6 +173,32 @@ export default function AppAdminPage() {
               Roll back dev
             </button>
           </div>
+
+          {draft?.datasource.kind === "internal" ? (
+            <>
+              <h2>Load data</h2>
+              <div className="panel">
+                <p className="muted">
+                  Paste CSV or JSON rows to bulk-load them into <strong>dev</strong>. One audit event
+                  records who imported how many rows.
+                </p>
+                <textarea
+                  className="spec-editor"
+                  style={{ minHeight: 120 }}
+                  value={importText}
+                  onChange={(e) => setImportText(e.target.value)}
+                  spellCheck={false}
+                />
+                <button
+                  style={{ marginTop: 10 }}
+                  disabled={!importText.trim() || importRows.isPending}
+                  onClick={() => importRows.mutate()}
+                >
+                  Import rows
+                </button>
+              </div>
+            </>
+          ) : null}
         </div>
 
         <div style={{ width: 340 }}>

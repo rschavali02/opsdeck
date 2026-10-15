@@ -13,6 +13,8 @@ import AppAdminPage from "./pages/AppAdminPage";
 import AppListPage from "./pages/AppListPage";
 import AppsPage from "./pages/AppsPage";
 import AuditPage from "./pages/AuditPage";
+import BuilderPage from "./pages/BuilderPage";
+import ConnectionsPage from "./pages/ConnectionsPage";
 import RecordPage from "./pages/RecordPage";
 
 export default function App() {
@@ -21,6 +23,11 @@ export default function App() {
   const [env, setEnv] = useState(currentEnv());
 
   const personas = useQuery({ queryKey: ["personas"], queryFn: api.personas });
+  const capabilities = useQuery({
+    queryKey: ["me", email],
+    queryFn: api.me,
+    enabled: Boolean(email),
+  });
   const apps = useQuery({
     queryKey: ["apps", env, email],
     queryFn: api.apps,
@@ -63,6 +70,14 @@ export default function App() {
           <NavLink to="/audit" className={({ isActive }) => (isActive ? "active" : "")}>
             Audit trail
           </NavLink>
+          <NavLink to="/connections" className={({ isActive }) => (isActive ? "active" : "")}>
+            Connections
+          </NavLink>
+          {capabilities.data?.capabilities.create_app ? (
+            <NavLink to="/builder" className={({ isActive }) => (isActive ? "active" : "")}>
+              + Build an app
+            </NavLink>
+          ) : null}
           <div className="nav-label">Apps</div>
           {(apps.data ?? []).map((app) => (
             <NavLink
@@ -101,6 +116,8 @@ export default function App() {
           <Route path="/apps/:appId/admin" element={<AppAdminPage />} />
           <Route path="/apps/:appId/records/:recordId" element={<RecordPage />} />
           <Route path="/audit" element={<AuditPage />} />
+          <Route path="/builder" element={<BuilderPage />} />
+          <Route path="/connections" element={<ConnectionsPage />} />
         </Routes>
       </main>
     </div>

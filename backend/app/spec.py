@@ -8,11 +8,14 @@ tighten who may issue a refund without an engineer opening an editor.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 FieldType = Literal["string", "text", "number", "money", "bool", "date", "enum", "json"]
+
+SLUG = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 
 
 class FieldSpec(BaseModel):
@@ -67,15 +70,27 @@ class DataSourceSpec(BaseModel):
     """Where the rows come from.
 
     'internal' is platform-managed storage; 'rest' proxies an existing service
-    so an app can front the systems the company already runs.
+    so an app can front the systems the company already runs. A rest source
+    either names a registered connection (preferred: the URL and credential
+    live in one place and can be re-pointed without touching any app) or
+    carries its own url.
     """
 
     kind: Literal["internal", "rest"] = "internal"
+    connection_id: str = ""
+    # Path appended to the connection's base URL, e.g. 'flags'.
+    resource: str = ""
     url: str = ""
     # Name of an environment variable holding the bearer token. Secrets are
     # referenced, never stored in the spec.
     auth_env: str = ""
     id_field: str = "id"
+
+    @model_validator(mode="after")
+    def rest_needs_a_target(self) -> DataSourceSpec:
+        if self.kind == "rest" and not (self.url or self.connection_id):
+            raise ValueError("a rest datasource needs a connection_id or a url")
+        return self
 
 
 class AppSpecModel(BaseModel):
@@ -92,6 +107,24 @@ class AppSpecModel(BaseModel):
     # Roles listed here are offered in the admin UI; grants still gate access.
     owner_role: str = ""
 
+    @field_validator("app_id")
+    @classmethod
+    def app_id_is_a_slug(cls, v: str) -> str:
+        if not SLUG.match(v):
+            raise ValueError("app_id must be lowercase letters, digits and underscores")
+        return v
+
+    @field_validator("fields")
+    @classmethod
+    def fields_are_usable(cls, v: list[FieldSpec]) -> list[FieldSpec]:
+        if not v:
+            raise ValueError("an app needs at least one field")
+        names = [f.name for f in v]
+        duplicates = sorted({n for n in names if names.count(n) > 1})
+        if duplicates:
+            raise ValueError(f"duplicate field names: {duplicates}")
+        return v
+
     @field_validator("list_columns")
     @classmethod
     def columns_exist(cls, v: list[str], info: Any) -> list[str]:
@@ -100,6 +133,26 @@ class AppSpecModel(BaseModel):
         if unknown:
             raise ValueError(f"list_columns reference unknown fields: {unknown}")
         return v
+
+    @model_validator(mode="after")
+    def references_resolve(self) -> AppSpecModel:
+        """Filters and actions may only mention fields that exist. Catching this
+        at save time is what makes a form builder safe to hand to an ops lead."""
+        names = {f.name for f in self.fields}
+        for filter_spec in self.filters:
+            if filter_spec.field not in names:
+                raise ValueError(f"filter references unknown field '{filter_spec.field}'")
+        seen: set[str] = set()
+        for action in self.actions:
+            if not SLUG.match(action.id):
+                raise ValueError(f"action id '{action.id}' must be a lowercase slug")
+            if action.id in seen:
+                raise ValueError(f"duplicate action id '{action.id}'")
+            seen.add(action.id)
+            unknown = sorted((set(action.sets) | set(action.when)) - names)
+            if unknown:
+                raise ValueError(f"action '{action.id}' references unknown fields: {unknown}")
+        return self
 
     def field_map(self) -> dict[str, FieldSpec]:
         return {f.name: f for f in self.fields}

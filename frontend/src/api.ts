@@ -3,10 +3,28 @@ import type {
   AppSummary,
   AuditItem,
   AvailableAction,
+  Connection,
+  ConnectionTest,
+  InferredSchema,
   Me,
   Persona,
   RecordRow,
+  Template,
 } from "./types";
+
+export interface DraftRequest {
+  name: string;
+  app_id?: string;
+  description?: string;
+  owner_role?: string;
+  template_id?: string;
+  kind?: "internal" | "rest";
+  sample_text?: string;
+  connection_id?: string;
+  resource?: string;
+  url?: string;
+  auth_env?: string;
+}
 
 const USER_KEY = "opsdeck.user";
 const ENV_KEY = "opsdeck.env";
@@ -116,4 +134,53 @@ export const api = {
     }),
   removeGrant: (grantId: number) =>
     request<{ ok: boolean }>(`/api/admin/grants/${grantId}`, { method: "DELETE" }),
+
+  templates: () => request<{ items: Template[] }>("/api/admin/templates"),
+  inferSchema: (body: Omit<DraftRequest, "name">) =>
+    request<InferredSchema>("/api/admin/schema/infer", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  draftApp: (body: DraftRequest) =>
+    request<{ spec: AppSpec; sample: RecordRow[]; rows: RecordRow[] }>("/api/admin/apps/draft", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  createApp: (body: {
+    spec: AppSpec;
+    grants?: { role: string; permission: string }[];
+    rows?: RecordRow[];
+    publish_to_prod?: boolean;
+    note?: string;
+  }) =>
+    request<{ app_id: string; envs: string[]; version: number; rows_imported: number }>(
+      "/api/admin/apps",
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  createRecord: (appId: string, values: RecordRow, reason: string) =>
+    request<{ record: RecordRow }>(withEnv(`/api/apps/${appId}/records`), {
+      method: "POST",
+      body: JSON.stringify({ values, reason }),
+    }),
+  // Imports target dev by design: prod rows arrive by promotion, not by paste.
+  importRows: (appId: string, sampleText: string, note: string) =>
+    request<{ imported: number; env: string }>(`/api/admin/apps/${appId}/import?env=dev`, {
+      method: "POST",
+      body: JSON.stringify({ rows: [], sample_text: sampleText, note }),
+    }),
+
+  connections: () => request<{ items: Connection[] }>("/api/connections"),
+  createConnection: (body: {
+    name: string;
+    base_url: string;
+    auth_env: string;
+    note: string;
+  }) => request<{ id: string }>("/api/connections", { method: "POST", body: JSON.stringify(body) }),
+  testConnection: (connectionId: string, resource: string) =>
+    request<ConnectionTest>(`/api/connections/${connectionId}/test`, {
+      method: "POST",
+      body: JSON.stringify({ resource }),
+    }),
+  deleteConnection: (connectionId: string) =>
+    request<{ ok: boolean }>(`/api/connections/${connectionId}`, { method: "DELETE" }),
 };

@@ -48,9 +48,13 @@ writes an existing service and copies nothing.
 
 **e. One axis is missing: authorship, and it isn't the same as editability.** Editability is
 "change a field's label." Authorship is "invent a new app without an engineer." Power Apps sells
-authorship. A Devin platform gives you *fast engineer-authored* apps plus *safe non-engineer
-edits* — a different product. If your ops org genuinely authors its own apps today, that's the one
-finding that should make you keep a Power Apps footprint.
+authorship, and it is the one thing a spec platform has to answer directly rather than reframe. The
+prototype now does: a five-step builder turns a name plus a pasted CSV — or a live read of a
+registered connection — into a working, governed app, with no engineer and no deploy. What it
+deliberately does *not* copy is the canvas: an author picks fields, types, filters, and a state
+machine, and the platform renders the screens. That trade buys uniformity (every app is redacted,
+audited, and promotable the same way) and costs pixel-level layout control. If your ops org's apps
+need bespoke layout, keep a Power Apps footprint for those.
 
 **f. Also missing: how the $250K scales.** Power Apps pricing follows *users × apps*, so the bill
 grows with headcount and with those 10 new apps. Platform cost follows engineer time and is roughly
@@ -70,18 +74,35 @@ dashboard, feature-flag admin — are JSON specs against one renderer and one AP
 | Governance — controls | Four-eyes enforcement, mandatory written reason, PII redaction by permission, state-machine transitions | Working |
 | Runtime and lifecycle | One service, one DB, one deploy; adding app #14 deploys nothing | Working |
 | Speed to first app | Three apps are ~150 lines of spec each; no per-app code | Working |
-| Non-engineer editability | In-product spec editor with validation, dev preview, promote, rollback, version history | Working, with the caveat below |
-| Data connectivity | Pluggable connectors; feature-flag app is a live REST passthrough with credentials referenced by env-var name | Working (internal + REST) |
+| Non-engineer editability | Form editor over the spec: labels, types, choices, sensitivity, columns, filters, and the action state machine — plus dev preview, promote, rollback, version history | Working |
+| Authorship | Five-step builder: template, data (paste CSV/JSON or read a connection), inferred fields with PII flagged, grants, review. Creating an app is one audited row, gated by a `create_app` platform permission | Working |
+| Data connectivity | Reusable connection registry (base URL + credential *name*), test-and-preview before you build, specs reference `connection_id` + resource; internal storage or live REST passthrough | Working (internal + REST) |
 
-**The honest caveat on editability.** The prototype's editor is a validated JSON document. That is
-strictly better than filing a ticket and strictly worse than a canvas designer. Getting to real
-parity means a form-driven editor over the same spec — which is straightforward precisely because
-the spec is the contract, but it is unbuilt, and I would not let anyone tell the VP otherwise. The
-higher-leverage answer is that "add a field to the refunds app" becomes a request to Devin that
-produces a reviewable spec diff.
+**Why authoring stayed cheap.** The builder adds no second way into the platform: it assembles a
+spec and hands it to the same validate → version → publish path an engineer's edit takes. So a
+non-engineer creating app #14 gets RBAC, redaction, the audit chain, four-eyes, and dev→prod
+promotion on day one, and there is one code path to certify rather than two. It is the same reason
+the form editor was an afternoon of UI rather than a rewrite: it edits the document the API already
+validates.
+
+**The honest caveats.** Three, in order of how likely they are to bite:
+
+- **Layout is not authorable.** Fields render in a generic list/detail shell. Anything needing a
+  bespoke screen is an engineering request — see §2e.
+- **Connectors are REST only.** Dataverse, on-prem SQL, and OAuth-flow SaaS are not covered;
+  credentials are environment-variable names, not a secret manager with rotation.
+- **Inference is a guess.** Types and PII flags are inferred from sample rows and shown for
+  correction. Defaults lean safe (a column that looks like a tax ID is sensitive until someone
+  clears it), but an author can still ship a badly typed field to dev.
+
+The higher-leverage answer to all three is unchanged: "add a field to the refunds app" becomes a
+request to Devin that produces a reviewable spec diff, on the same contract.
 
 ## 4. What I'd recommend
 
+0. **Pilot authorship, don't assume it.** Give two ops power users the builder and one real app each
+   this month. Whether they finish without an engineer is the single finding that decides how much
+   Power Apps footprint you keep — and it is now testable in an afternoon rather than theoretical.
 1. **Don't sell this as $250K of savings.** Sell it as owning the governance surface you're already
    accountable for, with cost that stops scaling with headcount.
 2. **Run the decision per app, on one question: who edits this weekly?** Engineer-edited apps (feature
